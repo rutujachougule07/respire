@@ -9,6 +9,9 @@ import {
   onSnapshot,
   query,
   orderBy,
+  where,
+  limit,
+  runTransaction,
   serverTimestamp,
 } from 'firebase/firestore';
 import { db } from '../firebase';
@@ -67,7 +70,10 @@ export async function purgeAllDummyDataFromFirestore() {
 
 export async function deleteMemberFromFirestore(memberId) {
   const memberRef = doc(db, 'members', memberId);
-  await deleteDoc(memberRef);
+  await deleteDoc(memberRef).catch(() => {});
+
+  const reqRef = doc(db, 'membership_requests', memberId);
+  await deleteDoc(reqRef).catch(() => {});
 }
 
 export async function deleteTrainerFromFirestore(trainerId) {
@@ -300,6 +306,13 @@ export async function saveMemberToFirestore(member, existingMembers = []) {
 export async function updateMemberStatusInFirestore(memberId, status) {
   const memberRef = doc(db, 'members', memberId);
   await setDoc(memberRef, { status, updatedAt: serverTimestamp() }, { merge: true });
+
+  // Also sync status to membership_requests if this record originated from Android app
+  const reqRef = doc(db, 'membership_requests', memberId);
+  const reqSnap = await getDoc(reqRef).catch(() => null);
+  if (reqSnap && reqSnap.exists()) {
+    await setDoc(reqRef, { status, updatedAt: serverTimestamp() }, { merge: true });
+  }
 }
 
 /**
@@ -593,6 +606,211 @@ export async function saveMemberProgressToFirestore(progress) {
 export async function deleteMemberProgressFromFirestore(progressId) {
   const progRef = doc(db, 'member_progress', progressId);
   await deleteDoc(progRef);
+}
+
+/**
+ * Extracts 2-digit birth day ('01'-'31') from YYYY-MM-DD, DD/MM/YYYY, or ISO strings.
+ */
+export function extractBirthDay(dob) {
+  if (!dob) return '01';
+  const raw = String(dob).trim();
+  const datePart = raw.includes('T') ? raw.split('T')[0] : raw;
+
+  // YYYY-MM-DD
+  const isoMatch = datePart.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (isoMatch) {
+    const dayNum = Math.min(31, Math.max(1, parseInt(isoMatch[3], 10)));
+    return String(dayNum).padStart(2, '0');
+  }
+
+  // DD/MM/YYYY or DD-MM-YYYY
+  const dmyMatch = datePart.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (dmyMatch) {
+    const dayNum = Math.min(31, Math.max(1, parseInt(dmyMatch[1], 10)));
+    return String(dayNum).padStart(2, '0');
+  }
+
+  const parsed = new Date(raw);
+  if (!isNaN(parsed.getTime())) {
+    return String(parsed.getDate()).padStart(2, '0');
+  }
+  return '01';
+}
+
+/**
+ * Builds base Member ID: RES + 2-digit Birth Day + Last 2 Digits of Mobile Number.
+ * Example: DOB 15/05/2004, Mobile 7757929694 -> RES1594
+ */
+export function buildBaseMemberId(dob, mobileNumber) {
+  const day = extractBirthDay(dob);
+  const digits = String(mobileNumber || '').replace(/\D/g, '');
+  const last2 = digits.length >= 2 ? digits.slice(-2) : digits.padStart(2, '0');
+  return `RES${day}${last2}`;
+}
+
+/**
+ * Approves a membership request atomically using Firestore runTransaction,
+ * generating or reusing a unique Member ID (RES + DD + last2) and syncing
+ * membership_requests, members, and users collections.
+ */
+export async function approveMembershipRequestInFirestore(requestId, options = {}) {
+  const reqRef = doc(db, 'membership_requests', requestId);
+  const preSnap = await getDoc(reqRef);
+  if (!preSnap.exists()) {
+    throw new Error(`Membership request ${requestId} not found`);
+  }
+  const preData = preSnap.data();
+
+  // Check for existing member by uid or normalized 10-digit phone before transaction
+  let matchedExistingMemberId = preData.memberId || null;
+  if (!matchedExistingMemberId && preData.uid) {
+    const uidQ = query(collection(db, 'members'), where('uid', '==', preData.uid), limit(1));
+    const uidSnap = await getDocs(uidQ).catch(() => null);
+    if (uidSnap && !uidSnap.empty) {
+      const docData = uidSnap.docs[0].data();
+      matchedExistingMemberId = docData.memberId || uidSnap.docs[0].id;
+    }
+  }
+  if (!matchedExistingMemberId) {
+    const normPhone = String(preData.mobileNumber || preData.phone || '').replace(/\D/g, '').slice(-10);
+    if (normPhone) {
+      const phoneQ = query(collection(db, 'members'), where('phone', '==', normPhone), limit(1));
+      const phoneSnap = await getDocs(phoneQ).catch(() => null);
+      if (phoneSnap && !phoneSnap.empty) {
+        const docData = phoneSnap.docs[0].data();
+        matchedExistingMemberId = docData.memberId || phoneSnap.docs[0].id;
+      }
+    }
+  }
+
+  return await runTransaction(db, async (transaction) => {
+    const reqSnap = await transaction.get(reqRef);
+    if (!reqSnap.exists()) {
+      throw new Error(`Membership request ${requestId} not found`);
+    }
+    const reqData = reqSnap.data();
+
+    let memberId = reqData.memberId || matchedExistingMemberId || null;
+    if (!memberId) {
+      const baseId = buildBaseMemberId(
+        reqData.dateOfBirth || reqData.dob,
+        reqData.mobileNumber || reqData.phone
+      );
+      let candidate = baseId;
+      let suffix = 0;
+      while (true) {
+        const candRef = doc(db, 'members', candidate);
+        const candSnap = await transaction.get(candRef);
+        if (!candSnap.exists()) {
+          memberId = candidate;
+          break;
+        }
+        suffix += 1;
+        candidate = `${baseId}-${suffix}`;
+      }
+    }
+
+    const authEmail = `${memberId.toLowerCase()}@member.respirefitness.com`;
+    const nextStatus = options.activateNow ? 'Active' : (options.status || 'Approved');
+    const approvedStartDate =
+      options.approvedStartDate ||
+      reqData.approvedStartDate ||
+      reqData.preferredStartDate ||
+      new Date().toISOString().split('T')[0];
+    const expiryDate = options.expiryDate ?? reqData.expiryDate ?? '';
+    const planId = options.planId ?? reqData.planId ?? '';
+    const planName = options.planName ?? reqData.planName ?? '1 Month Membership';
+    const normPhone = String(reqData.mobileNumber || reqData.phone || '').replace(/\D/g, '').slice(-10);
+
+    transaction.set(
+      reqRef,
+      {
+        memberId,
+        authEmail,
+        status: nextStatus,
+        approvedStartDate,
+        expiryDate,
+        planId,
+        planName,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+    const memberRef = doc(db, 'members', memberId);
+    transaction.set(
+      memberRef,
+      {
+        id: memberId,
+        memberId,
+        authEmail,
+        name: reqData.fullName || reqData.name || 'Member',
+        phone: normPhone || reqData.mobileNumber || reqData.phone || '',
+        branchId: reqData.branchId || 'vishrambag',
+        planId,
+        planName,
+        planPrice: reqData.planPrice || 0,
+        status: nextStatus,
+        joinDate: approvedStartDate,
+        expiryDate,
+        gender: reqData.gender || '',
+        age: reqData.age || '',
+        address: reqData.address || '',
+        dateOfBirth: reqData.dateOfBirth || '',
+        notes: reqData.notes || '',
+        uid: reqData.uid || null,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+    if (reqData.uid) {
+      const userRef = doc(db, 'users', reqData.uid);
+      transaction.set(
+        userRef,
+        {
+          memberDocId: memberId,
+          memberId,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    }
+
+    return { memberId, authEmail, status: nextStatus };
+  });
+}
+
+/**
+ * Activates a membership request. If memberId is missing, generates it via
+ * approveMembershipRequestInFirestore(..., { activateNow: true }).
+ */
+export async function activateMembershipRequestInFirestore(requestId, options = {}) {
+  const reqRef = doc(db, 'membership_requests', requestId);
+  const snap = await getDoc(reqRef);
+  if (!snap.exists()) {
+    throw new Error(`Membership request ${requestId} not found`);
+  }
+  const reqData = snap.data();
+
+  if (!reqData.memberId) {
+    return await approveMembershipRequestInFirestore(requestId, {
+      ...options,
+      activateNow: true,
+    });
+  }
+
+  await setDoc(
+    reqRef,
+    { status: 'Active', updatedAt: serverTimestamp() },
+    { merge: true }
+  );
+  await setDoc(
+    doc(db, 'members', reqData.memberId),
+    { status: 'Active', updatedAt: serverTimestamp() },
+    { merge: true }
+  );
+  return { memberId: reqData.memberId, authEmail: reqData.authEmail, status: 'Active' };
 }
 
 

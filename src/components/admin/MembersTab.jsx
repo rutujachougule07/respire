@@ -328,10 +328,10 @@ export default function MembersTab({ members, setMembers, plans, trainers, activ
   const filteredMembers = members.filter((m) => {
     const q = search.toLowerCase();
     const matchesSearch =
-      m.name.toLowerCase().includes(q) ||
-      m.id.toLowerCase().includes(q) ||
-      m.phone.toLowerCase().includes(q) ||
-      m.planName.toLowerCase().includes(q);
+      (m.name || '').toLowerCase().includes(q) ||
+      (m.id || '').toLowerCase().includes(q) ||
+      (m.phone || '').toLowerCase().includes(q) ||
+      (m.planName || '').toLowerCase().includes(q);
     if (!matchesSearch) return false;
 
     const days = getDaysRemaining(m.expiryDate);
@@ -421,17 +421,9 @@ export default function MembersTab({ members, setMembers, plans, trainers, activ
             Member Management
           </h2>
           <p style={{ fontSize: '0.88rem', color: '#64748B' }}>
-            Add new members, edit records, view full profiles, or deactivate accounts.
+            Edit records, view full profiles, or deactivate accounts.
           </p>
         </div>
-        <button
-          onClick={openAddModal}
-          className="btn btn-primary btn-sm tab-header-btn"
-          style={{ borderRadius: '10px' }}
-        >
-          <UserPlus size={16} />
-          <span>Add New Member</span>
-        </button>
       </div>
 
       {/* Search & Filter Toolbar */}
@@ -550,10 +542,10 @@ export default function MembersTab({ members, setMembers, plans, trainers, activ
                               flexShrink: 0,
                             }}
                           >
-                            {m.name.charAt(0)}
+                            {(m.name || m.fullName || 'M').charAt(0).toUpperCase()}
                           </div>
                           <div style={{ minWidth: 0 }}>
-                            <div style={{ fontWeight: 800, fontSize: '0.92rem', color: '#0F172A', whiteSpace: 'nowrap' }}>{m.name}</div>
+                            <div style={{ fontWeight: 800, fontSize: '0.92rem', color: '#0F172A', whiteSpace: 'nowrap' }}>{m.name || m.fullName || 'Member'}</div>
                             <div style={{ fontSize: '0.74rem', color: '#64748B', whiteSpace: 'nowrap' }}>
                               <span style={{ fontWeight: 600, color: '#008A38' }}>{m.id}</span> • {m.phone}
                             </div>
@@ -1412,12 +1404,12 @@ export default function MembersTab({ members, setMembers, plans, trainers, activ
                     justifyContent: 'center',
                   }}
                 >
-                  {viewingMember.name.charAt(0)}
+                  {(viewingMember.name || viewingMember.fullName || 'M').charAt(0).toUpperCase()}
                 </div>
                 <div>
-                  <div style={{ fontSize: '1.25rem', fontWeight: 900 }}>{viewingMember.name}</div>
+                  <div style={{ fontSize: '1.25rem', fontWeight: 900 }}>{viewingMember.name || viewingMember.fullName || 'Member'}</div>
                   <div style={{ fontSize: '0.8rem', color: '#D1FAE5', fontWeight: 600 }}>
-                    {viewingMember.id} • {viewingMember.gender}, {viewingMember.age} yrs • {viewingMember.status}
+                    Member ID: <strong>{viewingMember.memberId || viewingMember.id}</strong> • {viewingMember.gender || '—'}, {viewingMember.age || '—'} yrs • {viewingMember.status}
                   </div>
                 </div>
               </div>
@@ -1508,6 +1500,30 @@ export default function MembersTab({ members, setMembers, plans, trainers, activ
                   </div>
                 </div>
               )}
+
+              {/* Personal & Additional Details */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                <div style={{ padding: '12px 14px', borderRadius: '12px', backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0' }}>
+                  <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#64748B', textTransform: 'uppercase' }}>Date of Birth</div>
+                  <div style={{ fontSize: '0.88rem', fontWeight: 700, color: '#0F172A', marginTop: '3px' }}>{viewingMember.dateOfBirth || '—'}</div>
+                </div>
+                <div style={{ padding: '12px 14px', borderRadius: '12px', backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0' }}>
+                  <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#64748B', textTransform: 'uppercase' }}>Plan Price</div>
+                  <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#008A38', marginTop: '3px' }}>
+                    {viewingMember.planPrice ? `₹${Number(viewingMember.planPrice).toLocaleString('en-IN')}/-` : '—'}
+                  </div>
+                </div>
+                <div style={{ gridColumn: '1 / -1', padding: '12px 14px', borderRadius: '12px', backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0' }}>
+                  <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#64748B', textTransform: 'uppercase' }}>Address</div>
+                  <div style={{ fontSize: '0.88rem', fontWeight: 700, color: '#0F172A', marginTop: '3px' }}>{viewingMember.address || '—'}</div>
+                </div>
+                {viewingMember.notes && (
+                  <div style={{ gridColumn: '1 / -1', padding: '12px 14px', borderRadius: '12px', backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0' }}>
+                    <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#64748B', textTransform: 'uppercase' }}>Notes</div>
+                    <div style={{ fontSize: '0.88rem', fontWeight: 600, color: '#334155', marginTop: '3px' }}>{viewingMember.notes}</div>
+                  </div>
+                )}
+              </div>
 
               <button onClick={() => setViewingMember(null)} className="btn btn-primary btn-sm" style={{ width: '100%' }}>
                 Close Profile

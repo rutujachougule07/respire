@@ -15,6 +15,7 @@ import {
   Building2,
   MessageSquare,
   Settings,
+  UserCheck,
 } from 'lucide-react';
 import {
   BRANCHES,
@@ -35,6 +36,8 @@ import TrainersTab from './TrainersTab';
 import AnalyticsTab from './AnalyticsTab';
 import InquiriesTab from './InquiriesTab';
 import SettingsTab from './SettingsTab';
+import GuestsTab from './GuestsTab';
+import ExercisesTab from './ExercisesTab';
 
 export default function AdminDashboard({ adminInfo: propAdminInfo, onLogout: propOnLogout, plans: propPlans, setPlans: propSetPlans }) {
   const { adminSession: contextAdminSession, logout } = useAuth();
@@ -43,10 +46,8 @@ export default function AdminDashboard({ adminInfo: propAdminInfo, onLogout: pro
   const adminInfo = propAdminInfo || contextAdminSession;
   const isSuperAdmin = adminInfo?.role === 'Super Admin';
 
-  const [selectedBranch, setSelectedBranch] = useState(
-    isSuperAdmin ? 'all' : adminInfo?.branchId || 'vishrambag'
-  );
-  const [activeTab, setActiveTab] = useState(isSuperAdmin ? 'branches' : 'members');
+  const [selectedBranch, setSelectedBranch] = useState('vishrambag');
+  const [activeTab, setActiveTab] = useState('members');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [toast, setToast] = useState('');
   const [settingsSubTab, setSettingsSubTab] = useState('home');
@@ -65,16 +66,19 @@ export default function AdminDashboard({ adminInfo: propAdminInfo, onLogout: pro
 
   // Prevent branch managers from accessing super-admin-only tabs
   useEffect(() => {
-    if (!isSuperAdmin && (activeTab === 'settings' || activeTab === 'branches')) {
+    if (!isSuperAdmin && activeTab === 'settings') {
       setActiveTab('members');
     }
   }, [isSuperAdmin, activeTab]);
 
   // Clean state - strictly direct from Firebase Firestore, ZERO localStorage
   const [members, setMembers] = useState([]);
+  const [membershipRequests, setMembershipRequests] = useState([]);
   const [trainers, setTrainers] = useState([]);
   const [addonRevenue, setAddonRevenue] = useState([]);
   const [inquiries, setInquiries] = useState([]);
+  const [guests, setGuests] = useState([]);
+  const [exercises, setExercises] = useState([]);
 
   // Managed plans (synced live from Firestore)
   const [localPlans, setLocalPlans] = useState(INITIAL_PLANS);
@@ -132,12 +136,30 @@ export default function AdminDashboard({ adminInfo: propAdminInfo, onLogout: pro
       setInquiries(deduplicateById(data || []));
     });
 
+    // 7. Subscribe to Firestore guests collection
+    const unsubGuests = subscribeToCollection('guests', (data) => {
+      setGuests(deduplicateById(data || []));
+    });
+
+    // 8. Subscribe to Firestore membership_requests collection (Android app requests)
+    const unsubRequests = subscribeToCollection('membership_requests', (data) => {
+      setMembershipRequests(deduplicateById(data || []));
+    });
+
+    // 9. Subscribe to Firestore exercises collection (synced with Android Workout Templates)
+    const unsubExercises = subscribeToCollection('exercises', (data) => {
+      setExercises(deduplicateById(data || []));
+    });
+
     return () => {
       if (unsubMembers) unsubMembers();
       if (unsubTrainers) unsubTrainers();
       if (unsubPlans) unsubPlans();
       if (unsubAddons) unsubAddons();
       if (unsubInquiries) unsubInquiries();
+      if (unsubGuests) unsubGuests();
+      if (unsubRequests) unsubRequests();
+      if (unsubExercises) unsubExercises();
     };
   }, []);
 
@@ -158,10 +180,84 @@ export default function AdminDashboard({ adminInfo: propAdminInfo, onLogout: pro
   const effectiveBranchId = isSuperAdmin ? selectedBranch : adminInfo?.branchId || 'vishrambag';
   const currentBranchMeta = BRANCHES.find((b) => b.id === effectiveBranchId);
 
+  const normalizedRequests = membershipRequests.map((req) => {
+    const createdStr =
+      req.createdAt?.toDate
+        ? req.createdAt.toDate().toISOString().split('T')[0]
+        : typeof req.createdAt === 'string'
+        ? req.createdAt
+        : new Date().toISOString().split('T')[0];
+
+    return {
+      id: String(req.id || ''),
+      memberId: req.memberId ? String(req.memberId) : '',
+      name: String(req.fullName || req.name || 'Android Request'),
+      phone: String(req.mobileNumber || req.phone || ''),
+      email: String(req.authEmail || req.email || ''),
+      branchId:
+        String(req.branchId || 'vishrambag').toLowerCase() === 'vijaynagar'
+          ? 'branch2'
+          : String(req.branchId || 'vishrambag').toLowerCase(),
+      planName: String(req.planName || 'Pending Approval'),
+      status: String(req.status || 'Active'),
+      expiryDate: typeof req.expiryDate === 'string' ? req.expiryDate : '',
+      joinDate: typeof req.joinDate === 'string' && req.joinDate ? req.joinDate : createdStr,
+      createdAt: createdStr,
+      trainerName: String(req.trainerName || 'Unassigned'),
+      gender: String(req.gender || ''),
+      age: req.age ? String(req.age) : '',
+      address: String(req.address || ''),
+      dateOfBirth: String(req.dateOfBirth || ''),
+      notes: String(req.notes || ''),
+      planPrice: req.planPrice ? Number(req.planPrice) : 0,
+      isFromAndroidRequest: true,
+    };
+  });
+
+  const requestById = new Map(normalizedRequests.map((r) => [r.id, r]));
+  const mergedMembers = members
+    .map((m) => {
+      const req = requestById.get(m.id);
+      if (!req) return m;
+      return {
+        ...req,
+        ...m,
+        name: m.name || req.name,
+        phone: m.phone || req.phone,
+        planName: m.planName || req.planName,
+        branchId: m.branchId || req.branchId,
+        expiryDate: m.expiryDate || req.expiryDate,
+      };
+    })
+    .filter((m) => Boolean(m.name || m.fullName));
+
+  const existingIds = new Set(
+    members.flatMap((m) => [m.id, m.memberId].filter(Boolean))
+  );
+  const existingPhones = new Set(
+    members
+      .map((m) => String(m.phone || '').replace(/\D/g, '').slice(-10))
+      .filter((p) => p.length === 10)
+  );
+  const combinedMembers = [
+    ...normalizedRequests.filter((r) => {
+      if (existingIds.has(r.id)) return false;
+      if (r.memberId && existingIds.has(r.memberId)) return false;
+      const rPhone = String(r.phone || '').replace(/\D/g, '').slice(-10);
+      if (rPhone.length === 10 && existingPhones.has(rPhone)) return false;
+      return true;
+    }),
+    ...mergedMembers,
+  ];
+
   const scopedMembers =
     effectiveBranchId === 'all'
-      ? members
-      : members.filter((m) => m.branchId === effectiveBranchId);
+      ? combinedMembers
+      : combinedMembers.filter((m) => {
+          const b = (m.branchId || 'vishrambag').toLowerCase();
+          if (effectiveBranchId === 'branch2') return b === 'branch2' || b === 'vijaynagar';
+          return b === effectiveBranchId;
+        });
   const scopedTrainers =
     effectiveBranchId === 'all'
       ? trainers
@@ -188,10 +284,8 @@ export default function AdminDashboard({ adminInfo: propAdminInfo, onLogout: pro
   const newInquiriesCount = inquiries.filter((inq) => inq.status === 'New').length;
 
   const navItems = [
-    ...(isSuperAdmin
-      ? [{ id: 'branches', label: 'Branches & Managers', icon: Building2, badge: BRANCHES.length }]
-      : []),
     { id: 'members', label: 'Member Management', icon: Users, badge: activeMembersCount },
+    { id: 'guests', label: 'Guest Management', icon: UserCheck, badge: guests.length > 0 ? guests.length : null },
     {
       id: 'plans',
       label: 'Plans & Renewals',
@@ -199,6 +293,7 @@ export default function AdminDashboard({ adminInfo: propAdminInfo, onLogout: pro
       badge: expiringCount > 0 ? `${expiringCount} Due` : null,
     },
     { id: 'trainers', label: 'Trainer Management', icon: Dumbbell, badge: scopedTrainers.length },
+    { id: 'exercises', label: 'Exercise Management', icon: Dumbbell, badge: exercises.length > 0 ? exercises.length : null },
     {
       id: 'inquiries',
       label: 'Website Inquiries',
@@ -567,57 +662,13 @@ export default function AdminDashboard({ adminInfo: propAdminInfo, onLogout: pro
                   : 'Super Admin Master Control'}
               </div>
               <div style={{ fontSize: '1.05rem', fontWeight: 900, color: '#0F172A' }}>
-                {isSuperAdmin
-                  ? 'Super Admin Dashboard'
-                  : `${currentBranchMeta?.shortName || 'Branch'} Manager Dashboard`}
+                {`${currentBranchMeta?.shortName || 'Vishrambag Branch'} Manager Dashboard`}
               </div>
             </div>
           </div>
 
           <div className="admin-header-right" style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
             {/* Super Admin Live Branch Switcher */}
-            {isSuperAdmin && (
-              <div
-                className="admin-branch-switcher"
-                style={{
-                  display: 'inline-flex',
-                  backgroundColor: '#F1F5F9',
-                  padding: '4px',
-                  borderRadius: '10px',
-                  border: '1px solid #E2E8F0',
-                  gap: '4px',
-                }}
-              >
-                {[
-                  { id: 'all', shortLabel: 'All Branches', mobileLabel: 'All' },
-                  { id: 'vishrambag', shortLabel: 'Vishrambag', mobileLabel: 'Vishrambag' },
-                  { id: 'branch2', shortLabel: 'Vijaynagar', mobileLabel: 'Vijaynagar' },
-                ].map((opt) => {
-                  const active = selectedBranch === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      onClick={() => setSelectedBranch(opt.id)}
-                      className={`branch-pill ${active ? 'active' : ''}`}
-                      style={{
-                        padding: '6px 12px',
-                        borderRadius: '7px',
-                        border: 'none',
-                        fontSize: '0.76rem',
-                        fontWeight: 800,
-                        backgroundColor: active ? '#008A38' : 'transparent',
-                        color: active ? '#FFFFFF' : '#475569',
-                        cursor: 'pointer',
-                        transition: 'all 0.2s ease',
-                      }}
-                    >
-                      <span className="branch-label-desktop">{opt.shortLabel}</span>
-                      <span className="branch-label-mobile">{opt.mobileLabel}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
           </div>
         </header>
 
@@ -652,6 +703,15 @@ export default function AdminDashboard({ adminInfo: propAdminInfo, onLogout: pro
             />
           )}
 
+          {activeTab === 'guests' && (
+            <GuestsTab
+              guests={guests}
+              setGuests={setGuests}
+              selectedBranch={effectiveBranchId}
+              showToast={showToast}
+            />
+          )}
+
           {activeTab === 'plans' && (
             <PlansRenewalsTab
               plans={plans}
@@ -659,7 +719,16 @@ export default function AdminDashboard({ adminInfo: propAdminInfo, onLogout: pro
               members={scopedMembers}
               setMembers={setMembers}
               showToast={showToast}
-              isSuperAdmin={isSuperAdmin}
+              isSuperAdmin={true}
+              activeBranchId={effectiveBranchId}
+            />
+          )}
+
+          {activeTab === 'exercises' && (
+            <ExercisesTab
+              exercises={exercises}
+              setExercises={setExercises}
+              showToast={showToast}
             />
           )}
 

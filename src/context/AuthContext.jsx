@@ -19,11 +19,31 @@ export const normalizeAdminEmail = (input) => {
   if (clean === 'admin') return 'admin@gmail.com';
   if (clean === 'manager1') return 'manager1@gmail.com';
   if (clean === 'manager2') return 'manager2@gmail.com';
+  if (clean === 'vishrambag') return 'vishrambag@gmail.com';
+  if (clean === 'vijaynagar') return 'vijaynagar@gmail.com';
   return clean;
 };
 
 export const findAuthorizedAccount = (email) => {
   const normalized = normalizeAdminEmail(email);
+  if (normalized === 'vishrambag@gmail.com') {
+    return {
+      email: 'vishrambag@gmail.com',
+      role: 'Branch Manager',
+      branchId: 'vishrambag',
+      branchName: 'Respire Vishrambag Branch',
+      name: 'Vishrambag Manager',
+    };
+  }
+  if (normalized === 'vijaynagar@gmail.com') {
+    return {
+      email: 'vijaynagar@gmail.com',
+      role: 'Branch Manager',
+      branchId: 'branch2',
+      branchName: 'Respire Vijaynagar Branch',
+      name: 'Vijaynagar Manager',
+    };
+  }
   return LOGIN_ACCOUNTS.find(
     (acc) => acc.email.toLowerCase() === normalized
   );
