@@ -19,12 +19,8 @@ const MUSCLE_GROUPS = [
   'Chest',
   'Back',
   'Shoulders',
-  'Biceps',
-  'Triceps',
   'Legs',
-  'Core / Abs',
   'Full Body',
-  'Cardio',
 ];
 
 const EQUIPMENT_TYPES = [
@@ -40,7 +36,7 @@ const EQUIPMENT_TYPES = [
 
 export default function ExercisesTab({ exercises = [], setExercises, showToast }) {
   const [searchQuery, setSearchQuery] = useState('');
-  const [muscleFilter, setMuscleFilter] = useState('All');
+  const [selectedCategory, setSelectedCategory] = useState(null);
   const [statusFilter, setStatusFilter] = useState('All');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingExercise, setEditingExercise] = useState(null);
@@ -100,7 +96,7 @@ export default function ExercisesTab({ exercises = [], setExercises, showToast }
   const filteredExercises = useMemo(() => {
     return exercises
       .filter((ex) => {
-        if (muscleFilter !== 'All' && ex.muscleGroup !== muscleFilter) return false;
+        if (selectedCategory && (ex.muscleGroup || 'Other') !== selectedCategory) return false;
         const active = ex.isActive !== false && ex.status !== 'Inactive';
         if (statusFilter === 'Active' && !active) return false;
         if (statusFilter === 'Inactive' && active) return false;
@@ -115,7 +111,7 @@ export default function ExercisesTab({ exercises = [], setExercises, showToast }
         return true;
       })
       .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
-  }, [exercises, muscleFilter, statusFilter, searchQuery]);
+  }, [exercises, selectedCategory, statusFilter, searchQuery]);
 
   const openAddModal = () => {
     setEditingExercise(null);
@@ -358,209 +354,265 @@ export default function ExercisesTab({ exercises = [], setExercises, showToast }
             }}
           />
         </div>
+      </div>
 
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-          <select
-            value={muscleFilter}
-            onChange={(e) => setMuscleFilter(e.target.value)}
-            style={{
-              padding: '8px 12px',
-              borderRadius: '9px',
-              border: '1px solid #E2E8F0',
-              backgroundColor: '#FFFFFF',
-              fontSize: '0.8rem',
-              fontWeight: 700,
-              color: '#334155',
-              cursor: 'pointer',
-            }}
-          >
-            <option value="All">All Muscles</option>
-            {MUSCLE_GROUPS.map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
-          </select>
-
-          {['All', 'Active', 'Inactive'].map((st) => {
-            const active = statusFilter === st;
-            return (
+      {/* Step 1: Category Cards OR Step 2: Selected Category Exercises */}
+      {!selectedCategory && !searchQuery.trim() ? (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '16px' }}>
+          {Object.entries(
+            exercises.reduce((acc, ex) => {
+              const grp = ex.muscleGroup || 'Other';
+              acc[grp] = (acc[grp] || 0) + 1;
+              return acc;
+            }, {})
+          ).map(([catName, count]) => (
+            <button
+              key={catName}
+              type="button"
+              onClick={() => setSelectedCategory(catName)}
+              style={{
+                backgroundColor: '#FFFFFF',
+                borderRadius: '16px',
+                border: '1px solid #E2E8F0',
+                padding: '22px 20px',
+                textAlign: 'left',
+                cursor: 'pointer',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '10px',
+                boxShadow: '0 4px 14px rgba(15, 23, 42, 0.04)',
+                transition: 'all 0.15s ease',
+              }}
+            >
+              <div style={{ width: '40px', height: '40px', borderRadius: '10px', backgroundColor: '#ECFDF3', color: '#008A38', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <Dumbbell size={20} />
+              </div>
+              <div style={{ fontSize: '1.08rem', fontWeight: 900, color: '#0F172A' }}>{catName}</div>
+              <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#008A38' }}>{count} Exercises →</div>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <>
+          {selectedCategory && (
+            <div>
               <button
-                key={st}
-                onClick={() => setStatusFilter(st)}
+                type="button"
+                onClick={() => setSelectedCategory(null)}
                 style={{
-                  padding: '8px 13px',
+                  padding: '8px 14px',
                   borderRadius: '9px',
-                  border: 'none',
-                  cursor: 'pointer',
-                  fontSize: '0.78rem',
+                  border: '1px solid #CBD5E1',
+                  backgroundColor: '#FFFFFF',
+                  color: '#0F172A',
+                  fontSize: '0.82rem',
                   fontWeight: 800,
-                  background: active ? 'linear-gradient(135deg, #00D256 0%, #008A38 100%)' : '#F1F5F9',
-                  color: active ? '#FFFFFF' : '#475569',
+                  cursor: 'pointer',
                 }}
               >
-                {st}
+                ← Back to Categories
               </button>
-            );
-          })}
-        </div>
-      </div>
+            </div>
+          )}
 
-      {/* Exercises Table Card */}
-      <div
-        style={{
-          backgroundColor: '#FFFFFF',
-          borderRadius: '18px',
-          border: '1px solid #E2E8F0',
-          overflow: 'hidden',
-          boxShadow: '0 6px 20px rgba(15, 23, 42, 0.04)',
-        }}
-      >
-        {filteredExercises.length === 0 ? (
-          <div style={{ padding: '44px 20px', textAlign: 'center', color: '#64748B', fontSize: '0.92rem' }}>
-            <Dumbbell size={32} color="#94A3B8" style={{ margin: '0 auto 10px auto', display: 'block' }} />
-            No exercises found. Click <strong>"Add Exercise"</strong> to create one.
-          </div>
-        ) : (
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '760px' }}>
-              <thead>
-                <tr style={{ backgroundColor: '#F4FBF7', borderBottom: '1px solid #E2E8F0', textAlign: 'left' }}>
-                  <th style={{ padding: '12px 16px', fontSize: '0.74rem', fontWeight: 800, color: '#475569', textTransform: 'uppercase' }}>Exercise</th>
-                  <th style={{ padding: '12px 16px', fontSize: '0.74rem', fontWeight: 800, color: '#475569', textTransform: 'uppercase' }}>Muscle Group</th>
-                  <th style={{ padding: '12px 16px', fontSize: '0.74rem', fontWeight: 800, color: '#475569', textTransform: 'uppercase' }}>Equipment</th>
-                  <th style={{ padding: '12px 16px', fontSize: '0.74rem', fontWeight: 800, color: '#475569', textTransform: 'uppercase' }}>Status</th>
-                  <th style={{ padding: '12px 16px', fontSize: '0.74rem', fontWeight: 800, color: '#475569', textTransform: 'uppercase', textAlign: 'right' }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredExercises.map((ex) => {
-                  const isActive = ex.isActive !== false && ex.status !== 'Inactive';
-                  return (
-                    <tr key={ex.id} style={{ borderBottom: '1px solid #F1F5F9' }}>
-                      <td style={{ padding: '14px 16px' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                          {ex.imageUrl ? (
-                            <img
-                              src={ex.imageUrl}
-                              alt={ex.name}
-                              style={{ width: '44px', height: '44px', borderRadius: '10px', objectFit: 'cover', border: '1px solid #E2E8F0', flexShrink: 0 }}
-                            />
-                          ) : (
-                            <div
-                              style={{
-                                width: '44px',
-                                height: '44px',
-                                borderRadius: '10px',
-                                backgroundColor: '#F1F5F9',
-                                color: '#94A3B8',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                flexShrink: 0,
-                              }}
-                            >
-                              <ImageIcon size={18} />
-                            </div>
-                          )}
-                          <div>
-                            <div style={{ fontWeight: 800, fontSize: '0.92rem', color: '#0F172A' }}>{ex.name}</div>
-                            {ex.description && (
-                              <div style={{ fontSize: '0.76rem', color: '#64748B', maxWidth: '280px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                {ex.description}
+          {filteredExercises.length === 0 ? (
+        <div
+          style={{
+            backgroundColor: '#FFFFFF',
+            borderRadius: '18px',
+            border: '1px solid #E2E8F0',
+            padding: '44px 20px',
+            textAlign: 'center',
+            color: '#64748B',
+            fontSize: '0.92rem',
+          }}
+        >
+          <Dumbbell size={32} color="#94A3B8" style={{ margin: '0 auto 10px auto', display: 'block' }} />
+          No exercises found. Click <strong>"Add Exercise"</strong> to create one.
+        </div>
+      ) : (
+        Object.entries(
+          filteredExercises.reduce((acc, ex) => {
+            const grp = ex.muscleGroup || 'Other';
+            if (!acc[grp]) acc[grp] = [];
+            acc[grp].push(ex);
+            return acc;
+          }, {})
+        ).map(([groupName, groupList]) => (
+          <div
+            key={groupName}
+            style={{
+              backgroundColor: '#FFFFFF',
+              borderRadius: '18px',
+              border: '1px solid #E2E8F0',
+              overflow: 'hidden',
+              boxShadow: '0 6px 20px rgba(15, 23, 42, 0.04)',
+            }}
+          >
+            <div
+              style={{
+                padding: '14px 18px',
+                backgroundColor: '#F4FBF7',
+                borderBottom: '1px solid #E2E8F0',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Dumbbell size={17} color="#008A38" />
+                <span style={{ fontSize: '1rem', fontWeight: 900, color: '#0F172A' }}>{groupName}</span>
+              </div>
+              <span
+                style={{
+                  padding: '3px 10px',
+                  borderRadius: '999px',
+                  backgroundColor: '#ECFDF3',
+                  color: '#008A38',
+                  fontSize: '0.75rem',
+                  fontWeight: 800,
+                }}
+              >
+                {groupList.length} Exercises
+              </span>
+            </div>
+
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '700px' }}>
+                <thead>
+                  <tr style={{ backgroundColor: '#F8FAFC', borderBottom: '1px solid #E2E8F0', textAlign: 'left' }}>
+                    <th style={{ padding: '10px 16px', fontSize: '0.72rem', fontWeight: 800, color: '#475569', textTransform: 'uppercase' }}>Exercise</th>
+                    <th style={{ padding: '10px 16px', fontSize: '0.72rem', fontWeight: 800, color: '#475569', textTransform: 'uppercase' }}>Equipment</th>
+                    <th style={{ padding: '10px 16px', fontSize: '0.72rem', fontWeight: 800, color: '#475569', textTransform: 'uppercase' }}>Status</th>
+                    <th style={{ padding: '10px 16px', fontSize: '0.72rem', fontWeight: 800, color: '#475569', textTransform: 'uppercase', textAlign: 'right' }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {groupList.map((ex) => {
+                    const isActive = ex.isActive !== false && ex.status !== 'Inactive';
+                    return (
+                      <tr key={ex.id} style={{ borderBottom: '1px solid #F1F5F9' }}>
+                        <td style={{ padding: '12px 16px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                            {ex.imageUrl ? (
+                              <img
+                                src={ex.imageUrl}
+                                alt={ex.name}
+                                style={{ width: '40px', height: '40px', borderRadius: '9px', objectFit: 'cover', border: '1px solid #E2E8F0', flexShrink: 0 }}
+                              />
+                            ) : (
+                              <div
+                                style={{
+                                  width: '40px',
+                                  height: '40px',
+                                  borderRadius: '9px',
+                                  backgroundColor: '#F1F5F9',
+                                  color: '#94A3B8',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  flexShrink: 0,
+                                }}
+                              >
+                                <ImageIcon size={16} />
                               </div>
                             )}
+                            <div>
+                              <div style={{ fontWeight: 800, fontSize: '0.9rem', color: '#0F172A' }}>{ex.name}</div>
+                              {ex.description && (
+                                <div style={{ fontSize: '0.75rem', color: '#64748B', maxWidth: '300px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                  {ex.description}
+                                </div>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      </td>
-                      <td style={{ padding: '14px 16px' }}>
-                        <span style={{ padding: '4px 10px', borderRadius: '999px', backgroundColor: '#EEF2FF', color: '#172C83', fontSize: '0.74rem', fontWeight: 800 }}>
-                          {ex.muscleGroup}
-                        </span>
-                      </td>
-                      <td style={{ padding: '14px 16px', fontSize: '0.84rem', fontWeight: 700, color: '#334155' }}>
-                        {ex.equipment || ex.equipmentType || '—'}
-                      </td>
-                      <td style={{ padding: '14px 16px' }}>
-                        <span
-                          style={{
-                            padding: '4px 10px',
-                            borderRadius: '999px',
-                            fontSize: '0.74rem',
-                            fontWeight: 800,
-                            backgroundColor: isActive ? '#DCFCE7' : '#F1F5F9',
-                            color: isActive ? '#15803D' : '#64748B',
-                          }}
-                        >
-                          {isActive ? 'Active' : 'Inactive'}
-                        </span>
-                      </td>
-                      <td style={{ padding: '14px 16px', textAlign: 'right' }}>
-                        <div style={{ display: 'inline-flex', gap: '6px' }}>
-                          <button
-                            onClick={() => openEditModal(ex)}
-                            title="Edit Exercise"
+                        </td>
+                        <td style={{ padding: '12px 16px', fontSize: '0.84rem', fontWeight: 700, color: '#334155' }}>
+                          {ex.equipment || ex.equipmentType || '—'}
+                        </td>
+                        <td style={{ padding: '12px 16px' }}>
+                          <span
                             style={{
-                              width: '32px',
-                              height: '32px',
-                              borderRadius: '8px',
-                              backgroundColor: '#ECFDF3',
-                              color: '#008A38',
-                              border: '1px solid rgba(0, 184, 74, 0.25)',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              cursor: 'pointer',
+                              padding: '4px 10px',
+                              borderRadius: '999px',
+                              fontSize: '0.74rem',
+                              fontWeight: 800,
+                              backgroundColor: isActive ? '#DCFCE7' : '#F1F5F9',
+                              color: isActive ? '#15803D' : '#64748B',
                             }}
                           >
-                            <Edit3 size={14} />
-                          </button>
-                          <button
-                            onClick={() => handleToggleActive(ex)}
-                            title={isActive ? 'Deactivate Exercise' : 'Activate Exercise'}
-                            style={{
-                              width: '32px',
-                              height: '32px',
-                              borderRadius: '8px',
-                              backgroundColor: isActive ? '#FEF3C7' : '#DCFCE7',
-                              color: isActive ? '#B45309' : '#15803D',
-                              border: 'none',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              cursor: 'pointer',
-                            }}
-                          >
-                            <Power size={14} />
-                          </button>
-                          <button
-                            onClick={() => handleDelete(ex)}
-                            title="Delete Exercise"
-                            style={{
-                              width: '32px',
-                              height: '32px',
-                              borderRadius: '8px',
-                              backgroundColor: '#FEF2F2',
-                              color: '#DC2626',
-                              border: '1px solid #FECACA',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              cursor: 'pointer',
-                            }}
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                            {isActive ? 'Active' : 'Inactive'}
+                          </span>
+                        </td>
+                        <td style={{ padding: '12px 16px', textAlign: 'right' }}>
+                          <div style={{ display: 'inline-flex', gap: '6px' }}>
+                            <button
+                              onClick={() => openEditModal(ex)}
+                              title="Edit Exercise"
+                              style={{
+                                width: '32px',
+                                height: '32px',
+                                borderRadius: '8px',
+                                backgroundColor: '#ECFDF3',
+                                color: '#008A38',
+                                border: '1px solid rgba(0, 184, 74, 0.25)',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              <Edit3 size={14} />
+                            </button>
+                            <button
+                              onClick={() => handleToggleActive(ex)}
+                              title={isActive ? 'Deactivate Exercise' : 'Activate Exercise'}
+                              style={{
+                                width: '32px',
+                                height: '32px',
+                                borderRadius: '8px',
+                                backgroundColor: isActive ? '#FEF3C7' : '#DCFCE7',
+                                color: isActive ? '#B45309' : '#15803D',
+                                border: 'none',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              <Power size={14} />
+                            </button>
+                            <button
+                              onClick={() => handleDelete(ex)}
+                              title="Delete Exercise"
+                              style={{
+                                width: '32px',
+                                height: '32px',
+                                borderRadius: '8px',
+                                backgroundColor: '#FEF2F2',
+                                color: '#DC2626',
+                                border: '1px solid #FECACA',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
-        )}
-      </div>
+        ))
+      )}
+        </>
+      )}
 
       {/* Add / Edit Exercise Modal */}
       {isModalOpen && (
@@ -626,84 +678,21 @@ export default function ExercisesTab({ exercises = [], setExercises, showToast }
                 />
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 800, color: '#475569', marginBottom: '5px' }}>
-                    Muscle Group *
-                  </label>
-                  <select
-                    value={form.muscleGroup}
-                    onChange={(e) => setForm({ ...form, muscleGroup: e.target.value })}
-                    style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '0.84rem' }}
-                  >
-                    {MUSCLE_GROUPS.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 800, color: '#475569', marginBottom: '5px' }}>
-                    Equipment Type *
-                  </label>
-                  <select
-                    value={form.equipment}
-                    onChange={(e) => setForm({ ...form, equipment: e.target.value })}
-                    style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '0.84rem' }}
-                  >
-                    {EQUIPMENT_TYPES.map((eq) => (
-                      <option key={eq} value={eq}>
-                        {eq}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
               <div>
                 <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 800, color: '#475569', marginBottom: '5px' }}>
-                  Exercise Image (Upload or URL)
+                  Muscle Group *
                 </label>
-                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                  <input
-                    type="text"
-                    value={form.imageUrl}
-                    onChange={(e) => setForm({ ...form, imageUrl: e.target.value })}
-                    placeholder="https://... or upload image"
-                    style={{ flex: 1, padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '0.84rem' }}
-                  />
-                  <label
-                    style={{
-                      padding: '10px 14px',
-                      borderRadius: '10px',
-                      border: '1px solid #CBD5E1',
-                      backgroundColor: '#F8FAFC',
-                      color: '#0F172A',
-                      fontSize: '0.8rem',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    Upload
-                    <input type="file" accept="image/*" style={{ display: 'none' }} onChange={handleImageUpload} />
-                  </label>
-                </div>
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 800, color: '#475569', marginBottom: '5px' }}>
-                  Description
-                </label>
-                <textarea
-                  rows={3}
-                  value={form.description}
-                  onChange={(e) => setForm({ ...form, description: e.target.value })}
-                  placeholder="Form cues, target muscles, or instructions..."
-                  style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '0.86rem', resize: 'vertical' }}
-                />
+                <select
+                  value={form.muscleGroup}
+                  onChange={(e) => setForm({ ...form, muscleGroup: e.target.value })}
+                  style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '1px solid #CBD5E1', fontSize: '0.84rem' }}
+                >
+                  {MUSCLE_GROUPS.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.84rem', fontWeight: 700, color: '#0F172A', cursor: 'pointer' }}>

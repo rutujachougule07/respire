@@ -304,8 +304,27 @@ export async function saveMemberToFirestore(member, existingMembers = []) {
  * Updates a member's status (Active / Deactivated) in Firestore in place.
  */
 export async function updateMemberStatusInFirestore(memberId, status) {
+  if (!memberId) return;
+
+  // Never create a REQ-... ghost document in the members collection
+  if (String(memberId).startsWith('REQ-')) {
+    const reqRef = doc(db, 'membership_requests', memberId);
+    const reqSnap = await getDoc(reqRef).catch(() => null);
+    if (reqSnap && reqSnap.exists()) {
+      await setDoc(reqRef, { status, updatedAt: serverTimestamp() }, { merge: true });
+      const actualMemberId = reqSnap.data()?.memberId;
+      if (actualMemberId && !String(actualMemberId).startsWith('REQ-')) {
+        await setDoc(doc(db, 'members', actualMemberId), { status, updatedAt: serverTimestamp() }, { merge: true });
+      }
+    }
+    return;
+  }
+
   const memberRef = doc(db, 'members', memberId);
-  await setDoc(memberRef, { status, updatedAt: serverTimestamp() }, { merge: true });
+  const memberSnap = await getDoc(memberRef).catch(() => null);
+  if (memberSnap && memberSnap.exists()) {
+    await setDoc(memberRef, { status, updatedAt: serverTimestamp() }, { merge: true });
+  }
 
   // Also sync status to membership_requests if this record originated from Android app
   const reqRef = doc(db, 'membership_requests', memberId);

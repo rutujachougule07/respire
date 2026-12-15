@@ -84,6 +84,8 @@ export default function TrainerProfileTab({
       ? profile.name
       : 'Trainer';
 
+  const trainerId = profile?.trainerId || profile?.id || '';
+
   const trainerSpecialty =
     typeof profile?.specialty === 'string' && profile.specialty.trim()
       ? profile.specialty
@@ -347,6 +349,25 @@ export default function TrainerProfileTab({
             <h2 style={{ fontSize: '1.9rem', fontWeight: 900, color: '#0F172A', margin: '0 0 6px', letterSpacing: '-0.02em' }}>
               {trainerName}
             </h2>
+
+            {trainerId && (
+              <div style={{ marginBottom: '8px' }}>
+                <span
+                  style={{
+                    fontSize: '0.75rem',
+                    fontWeight: 800,
+                    color: '#0F172A',
+                    backgroundColor: '#F1F5F9',
+                    padding: '3px 10px',
+                    borderRadius: '6px',
+                    letterSpacing: '0.03em',
+                    display: 'inline-block',
+                  }}
+                >
+                  ID: {trainerId}
+                </span>
+              </div>
+            )}
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '16px', flexWrap: 'wrap', fontSize: '0.88rem', color: '#64748B' }}>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: '#008A38', fontWeight: 800 }}>

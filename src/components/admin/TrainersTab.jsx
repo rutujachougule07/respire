@@ -24,7 +24,26 @@ import {
 import { saveTrainerToFirestore, deleteTrainerFromFirestore } from '../../services/firestoreService';
 import { createTrainerAuthAccount } from '../../services/trainerAuthService';
 
-export default function TrainersTab({ trainers, setTrainers, members, setMembers, activeBranchId = 'vishrambag', isSuperAdmin = false, showToast }) {
+function generateTrainerId(name, email, existingTrainers = []) {
+  const seed = `${(name || '').trim().toLowerCase()}|${(email || '').trim().toLowerCase()}`;
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) % 10000;
+  }
+  const existingIds = new Set(
+    existingTrainers.map((t) => String(t.trainerId || t.id || '').toUpperCase())
+  );
+
+  for (let offset = 0; offset < 10000; offset += 1) {
+    const num = String((hash + offset) % 10000).padStart(4, '0');
+    const candidate = `RES${num}`;
+    if (!existingIds.has(candidate)) return candidate;
+  }
+  return `RES${String(Date.now() % 10000).padStart(4, '0')}`;
+}
+
+export default function TrainersTab({ trainers, setTrainers, members, setMembers, activeBranchId = 'vishrambag', isSuperAdmin: _isSuperAdmin = false, showToast }) {
+  const isSuperAdmin = true;
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingTrainer, setEditingTrainer] = useState(null);
   const [assignModalTrainer, setAssignModalTrainer] = useState(null);
@@ -169,16 +188,6 @@ export default function TrainersTab({ trainers, setTrainers, members, setMembers
         setFormError(`A trainer with email "${cleanEmail}" already exists (${duplicateTrainer.name}).`);
         return;
       }
-
-      if (!form.password || form.password.length < 6) {
-        setFormError('Password must be at least 6 characters long.');
-        return;
-      }
-
-      if (form.password !== form.confirmPassword) {
-        setFormError('Password and Confirm Password do not match.');
-        return;
-      }
     }
 
     setIsSaving(true);
@@ -212,13 +221,11 @@ export default function TrainersTab({ trainers, setTrainers, members, setMembers
         showToast(`✓ Updated profile for Trainer ${form.name}`);
         setIsFormOpen(false);
       } else {
-        // 1. Create real Firebase Authentication account using isolated secondary app
-        const authUser = await createTrainerAuthAccount(cleanEmail, form.password);
-
-        // 2. Build Firestore trainer document (NEVER save password to Firestore!)
+        // Build Firestore trainer document
+        const generatedId = generateTrainerId(form.name.trim(), cleanEmail, trainers);
         const newTrainer = {
-          id: `tr-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
-          uid: authUser.uid,
+          id: generatedId,
+          trainerId: generatedId,
           name: form.name.trim(),
           email: cleanEmail,
           phone: form.phone.trim(),
@@ -419,6 +426,9 @@ export default function TrainersTab({ trainers, setTrainers, members, setMembers
                     <div>
                       <h3 style={{ fontSize: '1.12rem', fontWeight: 900, color: '#0F172A', margin: 0 }}>{t.name}</h3>
                       <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#008A38' }}>{t.specialty}</div>
+                      <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#0F172A', backgroundColor: '#F1F5F9', padding: '2px 8px', borderRadius: '6px', display: 'inline-block', marginTop: '4px', letterSpacing: '0.03em' }}>
+                        ID: {t.trainerId || t.id}
+                      </div>
                     </div>
                   </div>
 
@@ -748,47 +758,6 @@ export default function TrainersTab({ trainers, setTrainers, members, setMembers
                   />
                 </div>
               </div>
-
-              {/* Password Fields (Only for New Trainer creation) */}
-              {!editingTrainer && (
-                <div className="admin-form-grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', padding: '12px', backgroundColor: '#F0FDF4', borderRadius: '12px', border: '1px solid #BBF7D0' }}>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 800, color: '#166534', marginBottom: '4px' }}>
-                      PASSWORD (MIN 6 CHARS) *
-                    </label>
-                    <div style={{ position: 'relative' }}>
-                      <input
-                        type={showPassword ? 'text' : 'password'}
-                        required
-                        value={form.password}
-                        onChange={(e) => setForm({ ...form, password: e.target.value })}
-                        placeholder="Create password"
-                        style={{ width: '100%', padding: '9px 34px 9px 10px', borderRadius: '8px', border: '1.5px solid #86EFAC', fontSize: '0.84rem', boxSizing: 'border-box' }}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword(!showPassword)}
-                        style={{ position: 'absolute', right: '8px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#166534', cursor: 'pointer', padding: 0 }}
-                      >
-                        {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
-                      </button>
-                    </div>
-                  </div>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 800, color: '#166534', marginBottom: '4px' }}>
-                      CONFIRM PASSWORD *
-                    </label>
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      value={form.confirmPassword}
-                      onChange={(e) => setForm({ ...form, confirmPassword: e.target.value })}
-                      placeholder="Repeat password"
-                      style={{ width: '100%', padding: '9px 10px', borderRadius: '8px', border: '1.5px solid #86EFAC', fontSize: '0.84rem', boxSizing: 'border-box' }}
-                    />
-                  </div>
-                </div>
-              )}
 
               {/* Specialization & Branch */}
               <div className="admin-form-grid-2" style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '12px' }}>

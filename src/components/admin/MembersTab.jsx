@@ -15,8 +15,12 @@ import {
   Award,
   CheckCircle2,
   Trash2,
+  MessageCircle,
+  FileSpreadsheet,
 } from 'lucide-react';
-import { saveMemberToFirestore, updateMemberStatusInFirestore, deleteMemberFromFirestore, deduplicateById } from '../../services/firestoreService';
+import { writeBatch, doc, serverTimestamp } from 'firebase/firestore';
+import { db } from '../../firebase';
+import { saveMemberToFirestore, updateMemberStatusInFirestore, deleteMemberFromFirestore, deduplicateById, buildBaseMemberId } from '../../services/firestoreService';
 
 function getDaysRemaining(expiryDate) {
   const today = new Date('2026-11-18');
@@ -311,6 +315,135 @@ export default function MembersTab({ members, setMembers, plans, trainers, activ
     }
   };
 
+  const [isImporting, setIsImporting] = useState(false);
+
+  const handleExcelImport = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = '';
+
+    setIsImporting(true);
+    try {
+      const text = await file.text();
+      const lines = text.split(/\r?\n/).filter((l) => l.trim() !== '');
+      if (lines.length < 2) {
+        showToast('File is empty! Please save your Excel as CSV (.csv) and upload.');
+        setIsImporting(false);
+        return;
+      }
+
+      const parseCsvLine = (line) => {
+        const res = [];
+        let cur = '';
+        let inQuotes = false;
+        for (let i = 0; i < line.length; i++) {
+          const ch = line[i];
+          if (ch === '"') {
+            inQuotes = !inQuotes;
+          } else if (ch === ',' && !inQuotes) {
+            res.push(cur.trim());
+            cur = '';
+          } else {
+            cur += ch;
+          }
+        }
+        res.push(cur.trim());
+        return res;
+      };
+
+      const headers = parseCsvLine(lines[0]);
+      const rows = lines.slice(1).map((line) => {
+        const vals = parseCsvLine(line);
+        const obj = {};
+        headers.forEach((h, i) => {
+          obj[h] = vals[i] ?? '';
+        });
+        return obj;
+      });
+
+      const branchId = activeBranchId && activeBranchId !== 'all' ? activeBranchId : 'vishrambag';
+      const usedIds = new Set(members.map((m) => m.id));
+      const newMembers = [];
+
+      rows.forEach((row, idx) => {
+        const getVal = (...keys) => {
+          for (const k of keys) {
+            const found = Object.keys(row).find((rk) => rk.trim().toLowerCase() === k.toLowerCase());
+            if (found && String(row[found]).trim() !== '') return String(row[found]).trim();
+          }
+          return '';
+        };
+
+        const name = getVal('name', 'full name', 'fullname', 'member name', 'member');
+        if (!name) return;
+
+        const rawPhone = getVal('phone', 'mobile', 'mobile number', 'mobilenumber', 'contact', 'contact number');
+        const phone = rawPhone.replace(/\D/g, '').slice(-10) || rawPhone;
+        const dob = getVal('dob', 'date of birth', 'dateofbirth', 'birth date');
+        const planName = getVal('plan', 'plan name', 'planname', 'membership plan', 'membership') || '1 Month Membership';
+        const expiryDate = getVal('expiry', 'expiry date', 'expirydate', 'end date') || '';
+        const joinDate = getVal('join date', 'joindate', 'start date') || new Date().toISOString().split('T')[0];
+        const gender = getVal('gender', 'sex') || 'Male';
+        const age = getVal('age') || '';
+        const address = getVal('address', 'city') || '';
+        const status = getVal('status') || 'Active';
+
+        const baseId = buildBaseMemberId(dob, phone) || `RES${String(idx + 1).padStart(4, '0')}`;
+        let memberId = baseId;
+        let suffix = 1;
+        while (usedIds.has(memberId)) {
+          memberId = `${baseId}-${suffix}`;
+          suffix += 1;
+        }
+        usedIds.add(memberId);
+
+        newMembers.push({
+          id: memberId,
+          memberId,
+          name,
+          phone,
+          branchId,
+          planName,
+          status,
+          joinDate,
+          expiryDate,
+          gender,
+          age,
+          address,
+          dateOfBirth: dob,
+          trainerName: 'Unassigned',
+        });
+      });
+
+      if (newMembers.length === 0) {
+        showToast('No valid member rows found in Excel.');
+        setIsImporting(false);
+        return;
+      }
+
+      // Batch write to Firestore in chunks of 400
+      for (let i = 0; i < newMembers.length; i += 400) {
+        const chunk = newMembers.slice(i, i + 400);
+        const batch = writeBatch(db);
+        chunk.forEach((m) => {
+          batch.set(
+            doc(db, 'members', m.id),
+            { ...m, createdAt: serverTimestamp(), updatedAt: serverTimestamp() },
+            { merge: true }
+          );
+        });
+        await batch.commit();
+      }
+
+      showToast(`Imported ${newMembers.length} members from Excel!`);
+    } catch (err) {
+      console.error('Excel import error:', err);
+      showToast(`Import failed: ${err.message}`);
+    } finally {
+      setIsImporting(false);
+    }
+  };
+
   const toggleMemberStatus = async (member) => {
     const nextStatus = member.status === 'Active' ? 'Deactivated' : 'Active';
     await updateMemberStatusInFirestore(member.id, nextStatus).catch((err) =>
@@ -326,6 +459,7 @@ export default function MembersTab({ members, setMembers, plans, trainers, activ
   };
 
   const filteredMembers = members.filter((m) => {
+    if (String(m.id || '').startsWith('REQ-')) return false;
     const q = search.toLowerCase();
     const matchesSearch =
       (m.name || '').toLowerCase().includes(q) ||
@@ -424,6 +558,32 @@ export default function MembersTab({ members, setMembers, plans, trainers, activ
             Edit records, view full profiles, or deactivate accounts.
           </p>
         </div>
+
+        <label
+          style={{
+            padding: '10px 16px',
+            borderRadius: '10px',
+            background: 'linear-gradient(135deg, #00D256 0%, #008A38 100%)',
+            color: '#FFFFFF',
+            fontWeight: 800,
+            fontSize: '0.84rem',
+            cursor: isImporting ? 'wait' : 'pointer',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '7px',
+            boxShadow: '0 4px 14px rgba(0, 184, 74, 0.28)',
+          }}
+        >
+          <FileSpreadsheet size={16} />
+          <span>{isImporting ? 'Importing...' : 'Import Excel'}</span>
+          <input
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            disabled={isImporting}
+            style={{ display: 'none' }}
+            onChange={handleExcelImport}
+          />
+        </label>
       </div>
 
       {/* Search & Filter Toolbar */}
@@ -612,6 +772,48 @@ export default function MembersTab({ members, setMembers, plans, trainers, activ
 
                       <td style={{ padding: '15px 18px', textAlign: 'right', whiteSpace: 'nowrap' }}>
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', justifyContent: 'flex-end' }}>
+                          {/* 0. WhatsApp Welcome Button */}
+                          <button
+                            onClick={() => {
+                              const cleanPhone = String(m.phone || '').replace(/\D/g, '').slice(-10);
+                              if (!cleanPhone) {
+                                showToast('Member phone number not available');
+                                return;
+                              }
+                              const memberId = m.memberId || m.id;
+                              const msg = encodeURIComponent(
+                                `Welcome to Respire Gym, ${m.name || 'Member'}! Your Member ID is: ${memberId}`
+                              );
+                              window.open(`https://wa.me/91${cleanPhone}?text=${msg}`, '_blank');
+                            }}
+                            title="Send Welcome on WhatsApp"
+                            aria-label="Send Welcome on WhatsApp"
+                            style={{
+                              width: '32px',
+                              height: '32px',
+                              borderRadius: '8px',
+                              backgroundColor: '#DCFCE7',
+                              color: '#15803D',
+                              border: '1px solid rgba(21, 128, 61, 0.25)',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              cursor: 'pointer',
+                              padding: 0,
+                              transition: 'all 0.15s ease',
+                            }}
+                            onMouseEnter={(e) => {
+                              e.currentTarget.style.backgroundColor = '#15803D';
+                              e.currentTarget.style.color = '#FFFFFF';
+                            }}
+                            onMouseLeave={(e) => {
+                              e.currentTarget.style.backgroundColor = '#DCFCE7';
+                              e.currentTarget.style.color = '#15803D';
+                            }}
+                          >
+                            <MessageCircle size={15} />
+                          </button>
+
                           {/* 1. View Button (Icon only) */}
                           <button
                             onClick={() => setViewingMember(m)}

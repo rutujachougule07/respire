@@ -16,7 +16,13 @@ import {
   MessageSquare,
   Settings,
   UserCheck,
+  Phone,
+  Edit3,
+  Database,
+  Star,
 } from 'lucide-react';
+import { doc, setDoc, onSnapshot, serverTimestamp } from 'firebase/firestore';
+import { db } from '../../firebase';
 import {
   BRANCHES,
   INITIAL_PLANS,
@@ -38,6 +44,9 @@ import InquiriesTab from './InquiriesTab';
 import SettingsTab from './SettingsTab';
 import GuestsTab from './GuestsTab';
 import ExercisesTab from './ExercisesTab';
+import DataBackupTab from './DataBackupTab';
+import FeedbacksTab from './FeedbacksTab';
+import GuestFeedbackTab from './GuestFeedbackTab';
 
 export default function AdminDashboard({ adminInfo: propAdminInfo, onLogout: propOnLogout, plans: propPlans, setPlans: propSetPlans }) {
   const { adminSession: contextAdminSession, logout } = useAuth();
@@ -79,6 +88,10 @@ export default function AdminDashboard({ adminInfo: propAdminInfo, onLogout: pro
   const [inquiries, setInquiries] = useState([]);
   const [guests, setGuests] = useState([]);
   const [exercises, setExercises] = useState([]);
+  const [feedbacks, setFeedbacks] = useState([]);
+  const [helplines, setHelplines] = useState({ vishrambag: '7798001777', vijaynagar: '9172848777' });
+  const [isEditingHelpline, setIsEditingHelpline] = useState(false);
+  const [helplineDraft, setHelplineDraft] = useState('');
 
   // Managed plans (synced live from Firestore)
   const [localPlans, setLocalPlans] = useState(INITIAL_PLANS);
@@ -151,6 +164,26 @@ export default function AdminDashboard({ adminInfo: propAdminInfo, onLogout: pro
       setExercises(deduplicateById(data || []));
     });
 
+    // 10. Subscribe to Firestore system/helplines for branch-wise Reception Helpline
+    const unsubHelplines = onSnapshot(
+      doc(db, 'system', 'helplines'),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data();
+          setHelplines({
+            vishrambag: data.vishrambag || '7798001777',
+            vijaynagar: data.vijaynagar || '9172848777',
+          });
+        }
+      },
+      () => {}
+    );
+
+    // 11. Subscribe to Firestore feedbacks collection (Trainer, Plan, Guest Feedback)
+    const unsubFeedbacks = subscribeToCollection('feedbacks', (data) => {
+      setFeedbacks(deduplicateById(data || []));
+    });
+
     return () => {
       if (unsubMembers) unsubMembers();
       if (unsubTrainers) unsubTrainers();
@@ -160,6 +193,8 @@ export default function AdminDashboard({ adminInfo: propAdminInfo, onLogout: pro
       if (unsubGuests) unsubGuests();
       if (unsubRequests) unsubRequests();
       if (unsubExercises) unsubExercises();
+      if (unsubHelplines) unsubHelplines();
+      if (unsubFeedbacks) unsubFeedbacks();
     };
   }, []);
 
@@ -281,7 +316,14 @@ export default function AdminDashboard({ adminInfo: propAdminInfo, onLogout: pro
     return diff <= 15;
   }).length;
 
-  const newInquiriesCount = inquiries.filter((inq) => inq.status === 'New').length;
+  const isFeedbackInquiry = (inq) => {
+    const type = String(inq?.type || '').toLowerCase();
+    const service = String(inq?.service || '').toLowerCase();
+    return type.includes('feedback') || service.includes('feedback');
+  };
+
+  const websiteInquiries = inquiries.filter((inq) => !isFeedbackInquiry(inq));
+  const newInquiriesCount = websiteInquiries.filter((inq) => inq.status === 'New').length;
 
   const navItems = [
     { id: 'members', label: 'Member Management', icon: Users, badge: activeMembersCount },
@@ -300,7 +342,27 @@ export default function AdminDashboard({ adminInfo: propAdminInfo, onLogout: pro
       icon: MessageSquare,
       badge: newInquiriesCount > 0 ? `${newInquiriesCount} New` : null,
     },
+    {
+      id: 'guest_feedback',
+      label: 'Guest Call Feedback',
+      icon: Star,
+      badge: null,
+    },
     { id: 'analytics', label: 'Revenue & Analytics', icon: BarChart3, badge: null },
+    {
+      id: 'feedbacks',
+      label: 'Member & Guest Feedback',
+      icon: Star,
+      badge: feedbacks.filter((f) => {
+        const b = String(f.branchId || '').toLowerCase();
+        if (!b) return true;
+        if (effectiveBranchId === 'branch2' || effectiveBranchId === 'vijaynagar') {
+          return b === 'branch2' || b === 'vijaynagar';
+        }
+        return b === 'vishrambag';
+      }).length || null,
+    },
+    { id: 'backup', label: 'Data Backup', icon: Database, badge: null },
     ...(isSuperAdmin
       ? [{ id: 'settings', label: 'Website Settings', icon: Settings, badge: 'CMS' }]
       : []),
@@ -668,7 +730,118 @@ export default function AdminDashboard({ adminInfo: propAdminInfo, onLogout: pro
           </div>
 
           <div className="admin-header-right" style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-            {/* Super Admin Live Branch Switcher */}
+            {(() => {
+              const branchKey = effectiveBranchId === 'branch2' || effectiveBranchId === 'vijaynagar' ? 'vijaynagar' : 'vishrambag';
+              const currentHelpline = helplines[branchKey] || '';
+              if (isEditingHelpline) {
+                return (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      const clean = helplineDraft.trim();
+                      if (!clean) return;
+                      setHelplines((prev) => ({ ...prev, [branchKey]: clean }));
+                      setIsEditingHelpline(false);
+                      showToast(`Reception Helpline updated for ${branchKey === 'vijaynagar' ? 'Vijaynagar' : 'Vishrambag'}!`);
+                      await setDoc(
+                        doc(db, 'system', 'helplines'),
+                        { [branchKey]: clean, updatedAt: serverTimestamp() },
+                        { merge: true }
+                      ).catch(() => {});
+                    }}
+                    style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
+                  >
+                    <input
+                      type="tel"
+                      autoFocus
+                      required
+                      value={helplineDraft}
+                      onChange={(e) => setHelplineDraft(e.target.value)}
+                      placeholder="Helpline number"
+                      style={{
+                        padding: '6px 10px',
+                        borderRadius: '8px',
+                        border: '1px solid #CBD5E1',
+                        fontSize: '0.8rem',
+                        width: '140px',
+                        outline: 'none',
+                      }}
+                    />
+                    <button
+                      type="submit"
+                      style={{
+                        padding: '6px 12px',
+                        borderRadius: '8px',
+                        border: 'none',
+                        backgroundColor: '#008A38',
+                        color: '#FFFFFF',
+                        fontSize: '0.76rem',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Save
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingHelpline(false)}
+                      style={{
+                        padding: '6px 10px',
+                        borderRadius: '8px',
+                        border: '1px solid #CBD5E1',
+                        backgroundColor: '#FFFFFF',
+                        fontSize: '0.76rem',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </form>
+                );
+              }
+              return (
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    padding: '6px 12px',
+                    borderRadius: '10px',
+                    backgroundColor: '#F8FAFC',
+                    border: '1px solid #E2E8F0',
+                    fontSize: '0.78rem',
+                  }}
+                >
+                  <Phone size={13} color="#008A38" />
+                  <span style={{ color: '#64748B', fontWeight: 700 }}>Reception Helpline:</span>
+                  <span style={{ color: '#0F172A', fontWeight: 800 }}>{currentHelpline}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHelplineDraft(currentHelpline);
+                      setIsEditingHelpline(true);
+                    }}
+                    title="Edit Reception Helpline"
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      color: '#008A38',
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '3px',
+                      fontSize: '0.74rem',
+                      fontWeight: 800,
+                      padding: '2px 4px',
+                    }}
+                  >
+                    <Edit3 size={12} />
+                    <span>Edit</span>
+                  </button>
+                </div>
+              );
+            })()}
           </div>
         </header>
 
@@ -746,7 +919,7 @@ export default function AdminDashboard({ adminInfo: propAdminInfo, onLogout: pro
 
           {activeTab === 'inquiries' && (
             <InquiriesTab
-              inquiries={inquiries}
+              inquiries={websiteInquiries}
               setInquiries={setInquiries}
               activeBranchId={effectiveBranchId}
               showToast={showToast}
@@ -759,6 +932,79 @@ export default function AdminDashboard({ adminInfo: propAdminInfo, onLogout: pro
               plans={plans}
               addonRevenue={scopedAddons}
               setAddonRevenue={setAddonRevenue}
+              activeBranchId={effectiveBranchId}
+              showToast={showToast}
+            />
+          )}
+
+          {activeTab === 'feedbacks' && (
+            <FeedbacksTab
+              feedbacks={[
+                ...feedbacks,
+                ...inquiries
+                  .filter((inq) => {
+                    const t = String(inq?.type || '').toLowerCase();
+                    const s = String(inq?.service || '').toLowerCase();
+                    return (t.includes('trainer') && t.includes('feedback')) || s.includes('trainer task feedback');
+                  })
+                  .map((inq) => ({
+                    ...inq,
+                    type: 'trainer',
+                    memberName: inq.name || 'Member',
+                    comment: inq.notes || '',
+                    trainerName: inq.program || '',
+                    rating: Number(inq.rating) || 5,
+                    branchId: String(inq.branch || '').toLowerCase().includes('vijaynagar') ? 'vijaynagar' : 'vishrambag',
+                    createdAt: inq.createdAt || inq.submittedAt,
+                  })),
+              ].filter((f) => {
+                const b = String(f.branchId || '').toLowerCase();
+                if (!b) return true;
+                if (effectiveBranchId === 'branch2' || effectiveBranchId === 'vijaynagar') {
+                  return b === 'branch2' || b === 'vijaynagar';
+                }
+                return b === 'vishrambag';
+              })}
+              showToast={showToast}
+            />
+          )}
+
+          {activeTab === 'guest_feedback' && (
+            <GuestFeedbackTab activeBranchId={effectiveBranchId} showToast={showToast} />
+          )}
+
+          {activeTab === 'backup' && (
+            <DataBackupTab
+              members={scopedMembers}
+              trainers={scopedTrainers}
+              plans={plans.filter((p) => {
+                if (effectiveBranchId === 'branch2' || effectiveBranchId === 'vijaynagar') {
+                  return p.branchId === 'branch2' || p.branchId === 'vijaynagar';
+                }
+                return p.branchId === 'vishrambag' || !p.branchId;
+              })}
+              exercises={exercises}
+              addonRevenue={scopedAddons}
+              helplines={helplines}
+              inquiries={websiteInquiries.filter((inq) => {
+                const b = String(inq.branch || inq.branchId || '').toLowerCase();
+                if (!b) return true;
+                if (effectiveBranchId === 'branch2' || effectiveBranchId === 'vijaynagar') {
+                  return b.includes('vijaynagar') || b === 'branch2';
+                }
+                return b.includes('vishrambag');
+              })}
+              feedbacks={[
+                ...feedbacks,
+                ...inquiries.filter((inq) => isFeedbackInquiry(inq)),
+              ].filter((f) => {
+                const b = String(f.branchId || f.branch || '').toLowerCase();
+                if (!b) return true;
+                if (effectiveBranchId === 'branch2' || effectiveBranchId === 'vijaynagar') {
+                  return b.includes('vijaynagar') || b === 'branch2';
+                }
+                return b.includes('vishrambag');
+              })}
               activeBranchId={effectiveBranchId}
               showToast={showToast}
             />
